@@ -25,6 +25,7 @@ import {
   UserRound,
 } from "lucide-react";
 import "./App.css";
+import LandingPage from "./LandingPage";
 
 const API = import.meta.env.VITE_API_URL || "http://localhost:8080/api";
 
@@ -67,13 +68,20 @@ function App() {
       return null;
     }
   });
-  const [authMode, setAuthMode] = useState("login");
+  const [authMode, setAuthMode] = useState(() =>
+    window.location.hash === "#register" ? "register" : "login",
+  );
+  const [showLanding, setShowLanding] = useState(
+    () => !["#login", "#register"].includes(window.location.hash),
+  );
   const [authForm, setAuthForm] = useState({
     name: "",
     email: "",
     password: "",
+    role: "DEVELOPER",
   });
   const [authError, setAuthError] = useState("");
+  const [authMessage, setAuthMessage] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
 
   const [activePage, setActivePage] = useState("Dashboard");
@@ -85,6 +93,8 @@ function App() {
   const [tasks, setTasks] = useState([]);
   const [bugs, setBugs] = useState([]);
   const [users, setUsers] = useState([]);
+  const [pendingUsers, setPendingUsers] = useState([]);
+  const [approvalLoadingId, setApprovalLoadingId] = useState(null);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [showNotifications, setShowNotifications] = useState(false);
@@ -111,6 +121,32 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  // Keep the landing, login and registration screens in browser history.
+  useEffect(() => {
+    const syncScreenWithUrl = () => {
+      const hash = window.location.hash;
+
+      if (hash === "#login") {
+        setAuthMode("login");
+        setShowLanding(false);
+      } else if (hash === "#register") {
+        setAuthMode("register");
+        setShowLanding(false);
+      } else {
+        setShowLanding(true);
+        setAuthError("");
+      }
+    };
+
+    window.addEventListener("popstate", syncScreenWithUrl);
+    window.addEventListener("hashchange", syncScreenWithUrl);
+
+    return () => {
+      window.removeEventListener("popstate", syncScreenWithUrl);
+      window.removeEventListener("hashchange", syncScreenWithUrl);
+    };
+  }, []);
   const [toast, setToast] = useState(null);
   const [confirmDialog, setConfirmDialog] = useState(null);
 
@@ -202,7 +238,15 @@ function App() {
 
     // Team Leads may view members; only Admins can manage them.
     if (role === "ADMIN" || role === "TEAM_LEAD") {
-      requests.push(fetchUsers(), fetchActivities());
+      requests.push(fetchUsers());
+    }
+
+    // Every authenticated role loads its own personal activity history.
+    requests.push(fetchActivities());
+
+    // Only Admins can review pending registration requests.
+    if (role === "ADMIN") {
+      requests.push(fetchPendingUsers());
     }
 
     await Promise.all(requests);
@@ -248,9 +292,57 @@ function App() {
   const fetchUsers = async () => {
     try {
       const response = await axios.get(`${API}/users`);
-      setUsers(response.data);
+      const loadedUsers = Array.isArray(response.data) ? response.data : [];
+      setUsers(
+        loadedUsers.filter(
+          (user) => !user.approvalStatus || user.approvalStatus === "APPROVED",
+        ),
+      );
     } catch (err) {
       console.error("Users error:", err);
+    }
+  };
+
+  const fetchPendingUsers = async () => {
+    try {
+      const response = await axios.get(`${API}/admin/users/pending`);
+      setPendingUsers(Array.isArray(response.data) ? response.data : []);
+    } catch (err) {
+      console.error("Pending registration requests error:", err);
+      showToast(
+        err.response?.data?.message ||
+          "Unable to load pending registration requests.",
+        "error",
+      );
+    }
+  };
+
+  const reviewRegistration = async (userId, decision) => {
+    const action = decision === "approve" ? "approve" : "reject";
+    try {
+      setApprovalLoadingId(userId);
+      const response = await axios.put(
+        `${API}/admin/users/${userId}/${action}`,
+      );
+      setPendingUsers((previous) =>
+        previous.filter((user) => user.id !== userId),
+      );
+      if (decision === "approve") {
+        await fetchUsers();
+      }
+      showToast(
+        response.data?.message ||
+          (decision === "approve"
+            ? "Registration approved."
+            : "Registration rejected."),
+      );
+    } catch (err) {
+      showToast(
+        err.response?.data?.message || `Unable to ${action} registration.`,
+        "error",
+      );
+    } finally {
+      setApprovalLoadingId(null);
     }
   };
 
@@ -273,7 +365,6 @@ function App() {
   };
 
   const fetchActivities = async () => {
-    if (!canManageWorkspace) return;
     try {
       setActivityLoading(true);
       const response = await axios.get(`${API}/activities`);
@@ -330,6 +421,7 @@ function App() {
   const handleAuthSubmit = async (event) => {
     event.preventDefault();
     setAuthError("");
+    setAuthMessage("");
 
     const email = authForm.email.trim().toLowerCase();
     if (authMode === "register" && authForm.name.trim().length < 2) {
@@ -351,14 +443,30 @@ function App() {
 
     try {
       setAuthLoading(true);
-      const endpoint =
-        authMode === "register" ? `${API}/auth/register` : `${API}/auth/login`;
-      const payload =
-        authMode === "register"
-          ? { name: authForm.name.trim(), email, password: authForm.password }
-          : { email, password: authForm.password };
+      if (authMode === "register") {
+        const response = await axios.post(`${API}/auth/register`, {
+          name: authForm.name.trim(),
+          email,
+          password: authForm.password,
+          role: authForm.role,
+        });
 
-      const response = await axios.post(endpoint, payload);
+        // Registration creates a PENDING account; it must not authenticate the user.
+        setAuthMessage(
+          response.data?.message ||
+            "Registration submitted. Your account is waiting for Admin approval.",
+        );
+        setAuthForm({ name: "", email, password: "", role: "DEVELOPER" });
+        window.history.pushState({}, "", "#login");
+        setAuthMode("login");
+        setShowLanding(false);
+        return;
+      }
+
+      const response = await axios.post(`${API}/auth/login`, {
+        email,
+        password: authForm.password,
+      });
       const user = {
         id: response.data.id,
         name: response.data.name,
@@ -369,9 +477,10 @@ function App() {
       localStorage.setItem("devflow_token", response.data.token);
       localStorage.setItem("devflow_user", JSON.stringify(user));
       setCurrentUser(user);
-      setAuthForm({ name: "", email: "", password: "" });
+      setAuthForm({ name: "", email: "", password: "", role: "DEVELOPER" });
       setIsAuthenticated(true);
       setAuthError("");
+      setAuthMessage("");
     } catch (err) {
       setAuthError(
         err.response?.data?.message ||
@@ -457,6 +566,7 @@ function App() {
     setTasks([]);
     setBugs([]);
     setUsers([]);
+    setPendingUsers([]);
     setNotifications([]);
     setUnreadCount(0);
     setActivities([]);
@@ -820,7 +930,7 @@ function App() {
 
   const navigation = allNavigation.filter((item) => {
     if (item.name === "Team") return canManageMembers;
-    if (item.name === "Activity History") return canManageWorkspace;
+    if (item.name === "Activity History") return true;
     if (item.name === "Projects") return canManageProjects;
     if (item.name === "Bugs") return canViewBugs;
     return true;
@@ -836,20 +946,12 @@ function App() {
     if (isAuthenticated && activePage === "Bugs" && !canViewBugs) {
       setActivePage("Dashboard");
     }
-    if (
-      isAuthenticated &&
-      activePage === "Activity History" &&
-      !canManageWorkspace
-    ) {
-      setActivePage("Dashboard");
-    }
   }, [
     isAuthenticated,
     activePage,
     canManageMembers,
     canManageProjects,
     canViewBugs,
-    canManageWorkspace,
   ]);
 
   useEffect(() => {
@@ -863,14 +965,10 @@ function App() {
   }, [isAuthenticated, showNotifications]);
 
   useEffect(() => {
-    if (
-      isAuthenticated &&
-      activePage === "Activity History" &&
-      canManageWorkspace
-    ) {
+    if (isAuthenticated && activePage === "Activity History") {
       fetchActivities();
     }
-  }, [isAuthenticated, activePage, canManageWorkspace]);
+  }, [isAuthenticated, activePage]);
 
   const stats = [
     {
@@ -1031,6 +1129,27 @@ function App() {
   };
 
   if (!isAuthenticated) {
+    if (showLanding) {
+      return (
+        <LandingPage
+          onLogin={() => {
+            window.history.pushState({}, "", "#login");
+            setAuthMode("login");
+            setAuthError("");
+            setAuthMessage("");
+            setShowLanding(false);
+          }}
+          onRegister={() => {
+            window.history.pushState({}, "", "#register");
+            setAuthMode("register");
+            setAuthError("");
+            setAuthMessage("");
+            setShowLanding(false);
+          }}
+        />
+      );
+    }
+
     return (
       <div
         style={{
@@ -1098,53 +1217,88 @@ function App() {
           <p style={{ margin: "0 0 25px", color: "#77788b", fontSize: 14 }}>
             {authMode === "login"
               ? "Sign in to continue to your workspace."
-              : "Register as a Developer to get started."}
+              : "Choose your workspace role and request access to DevFlow."}
           </p>
           <form onSubmit={handleAuthSubmit}>
             {authMode === "register" && (
-              <label style={{ display: "block", marginBottom: 16 }}>
-                <span
-                  style={{
-                    display: "block",
-                    marginBottom: 7,
-                    fontSize: 12,
-                    fontWeight: 700,
-                    color: "#55566b",
-                  }}
-                >
-                  Full name
-                </span>
-                <div style={{ position: "relative" }}>
-                  <UserRound
-                    size={17}
+              <>
+                <label style={{ display: "block", marginBottom: 16 }}>
+                  <span
                     style={{
-                      position: "absolute",
-                      left: 13,
-                      top: 13,
-                      color: "#9293a5",
+                      display: "block",
+                      marginBottom: 7,
+                      fontSize: 12,
+                      fontWeight: 700,
+                      color: "#55566b",
                     }}
-                  />
-                  <input
-                    type="text"
+                  >
+                    Full name
+                  </span>
+                  <div style={{ position: "relative" }}>
+                    <UserRound
+                      size={17}
+                      style={{
+                        position: "absolute",
+                        left: 13,
+                        top: 13,
+                        color: "#9293a5",
+                      }}
+                    />
+                    <input
+                      type="text"
+                      required
+                      minLength={2}
+                      maxLength={100}
+                      value={authForm.name}
+                      onChange={(event) =>
+                        setAuthForm({ ...authForm, name: event.target.value })
+                      }
+                      placeholder="Enter your name"
+                      style={{
+                        width: "100%",
+                        boxSizing: "border-box",
+                        padding: "12px 13px 12px 40px",
+                        border: "1px solid #e2e3eb",
+                        borderRadius: 9,
+                        fontSize: 14,
+                      }}
+                    />
+                  </div>
+                </label>
+                <label style={{ display: "block", marginBottom: 16 }}>
+                  <span
+                    style={{
+                      display: "block",
+                      marginBottom: 7,
+                      fontSize: 12,
+                      fontWeight: 700,
+                      color: "#55566b",
+                    }}
+                  >
+                    Select role
+                  </span>
+                  <select
                     required
-                    minLength={2}
-                    maxLength={100}
-                    value={authForm.name}
+                    value={authForm.role}
                     onChange={(event) =>
-                      setAuthForm({ ...authForm, name: event.target.value })
+                      setAuthForm({ ...authForm, role: event.target.value })
                     }
-                    placeholder="Enter your name"
                     style={{
                       width: "100%",
                       boxSizing: "border-box",
-                      padding: "12px 13px 12px 40px",
+                      padding: "12px 13px",
                       border: "1px solid #e2e3eb",
                       borderRadius: 9,
                       fontSize: 14,
+                      background: "#fff",
                     }}
-                  />
-                </div>
-              </label>
+                  >
+                    <option value="DEVELOPER">Developer</option>
+                    <option value="TESTER">Tester</option>
+                    <option value="TEAM_LEAD">Team Lead</option>
+                  </select>
+                </label>
+              </>
             )}
             <label style={{ display: "block", marginBottom: 16 }}>
               <span
@@ -1237,6 +1391,22 @@ function App() {
                 />
               </div>
             </label>
+            {authMessage && (
+              <div
+                role="status"
+                style={{
+                  color: "#176b45",
+                  background: "#eaf8f0",
+                  borderRadius: 8,
+                  padding: "10px 12px",
+                  fontSize: 13,
+                  lineHeight: 1.5,
+                  marginBottom: 16,
+                }}
+              >
+                {authMessage}
+              </div>
+            )}
             {authError && (
               <div
                 role="alert"
@@ -1290,9 +1460,22 @@ function App() {
             <button
               type="button"
               onClick={() => {
-                setAuthMode(authMode === "login" ? "register" : "login");
+                const nextMode = authMode === "login" ? "register" : "login";
+                window.history.pushState(
+                  {},
+                  "",
+                  nextMode === "register" ? "#register" : "#login",
+                );
+                setAuthMode(nextMode);
+                setShowLanding(false);
                 setAuthError("");
-                setAuthForm({ name: "", email: authForm.email, password: "" });
+                setAuthMessage("");
+                setAuthForm({
+                  name: "",
+                  email: authForm.email,
+                  password: "",
+                  role: "DEVELOPER",
+                });
               }}
               style={{
                 border: 0,
@@ -1315,7 +1498,7 @@ function App() {
                 margin: "12px 0 0",
               }}
             >
-              New registrations receive the DEVELOPER role.
+              New accounts require Admin approval before you can sign in.
             </p>
           )}
         </div>
@@ -1337,15 +1520,7 @@ function App() {
         </div>
 
         <div className="workspace">
-          {sidebarOpen && (
-            <>
-              <span className="workspace-label">WORKSPACE</span>
-              <div className="workspace-name">
-                <span className="workspace-dot"></span>
-                Development Team <ChevronDown size={15} />
-              </div>
-            </>
-          )}
+          {sidebarOpen && <span className="workspace-label">WORKSPACE</span>}
         </div>
 
         <nav className="navigation">
@@ -1907,7 +2082,7 @@ function App() {
             ))}
 
           {/* ACTIVITY HISTORY */}
-          {activePage === "Activity History" && canManageWorkspace && (
+          {activePage === "Activity History" && (
             <div className="panel">
               <div className="panel-heading">
                 <div>
@@ -2372,71 +2547,193 @@ function App() {
             </div>
           )}
 
-          {/* TEAM */}
+          {/* TEAM AND USER ACCESS MANAGEMENT */}
           {activePage === "Team" && canManageMembers && (
-            <div className="panel">
-              <div
-                className="search-box page-search"
-                style={{ width: "100%", maxWidth: 380, marginBottom: 18 }}
-              >
-                <Search size={17} />
-                <input
-                  type="search"
-                  placeholder="Search team members..."
-                  value={searchQuery}
-                  onChange={(event) => setSearchQuery(event.target.value)}
-                  aria-label="Search team members"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    className="icon-button"
-                    onClick={() => setSearchQuery("")}
-                    aria-label="Clear search"
+            <>
+              <div className="panel" style={{ marginBottom: 22 }}>
+                <div className="panel-heading">
+                  <div>
+                    <h3>User Access Management</h3>
+                    <p>Review and decide which new users can access DevFlow.</p>
+                  </div>
+                  <div
+                    style={{
+                      minWidth: 30,
+                      height: 30,
+                      padding: "0 9px",
+                      borderRadius: 16,
+                      display: "grid",
+                      placeItems: "center",
+                      background: "#fff4df",
+                      color: "#a66a12",
+                      fontSize: 12,
+                      fontWeight: 700,
+                    }}
                   >
-                    <X size={15} />
-                  </button>
+                    {pendingUsers.length}
+                  </div>
+                </div>
+
+                {pendingUsers.length === 0 ? (
+                  <p
+                    style={{
+                      padding: "12px 0",
+                      color: "#73778a",
+                      fontSize: 13,
+                    }}
+                  >
+                    No pending registration requests.
+                  </p>
+                ) : (
+                  <div style={{ overflowX: "auto" }}>
+                    <table
+                      style={{
+                        width: "100%",
+                        borderCollapse: "collapse",
+                        minWidth: 620,
+                      }}
+                    >
+                      <thead>
+                        <tr>
+                          <th style={tableHeader}>Name</th>
+                          <th style={tableHeader}>Email</th>
+                          <th style={tableHeader}>Requested Role</th>
+                          <th style={tableHeader}>Status</th>
+                          <th style={tableHeader}>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {pendingUsers.map((user) => (
+                          <tr key={user.id}>
+                            <td style={tableCell}>{user.name}</td>
+                            <td style={tableCell}>{user.email}</td>
+                            <td style={tableCell}>
+                              {(user.role || "").replace("_", " ")}
+                            </td>
+                            <td style={tableCell}>
+                              <span
+                                style={{
+                                  display: "inline-block",
+                                  padding: "5px 9px",
+                                  borderRadius: 20,
+                                  background: "#fff4df",
+                                  color: "#a66a12",
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                }}
+                              >
+                                PENDING
+                              </span>
+                            </td>
+                            <td style={{ ...tableCell, whiteSpace: "nowrap" }}>
+                              <button
+                                type="button"
+                                className="primary-button"
+                                disabled={approvalLoadingId === user.id}
+                                onClick={() =>
+                                  reviewRegistration(user.id, "approve")
+                                }
+                                style={{
+                                  display: "inline-flex",
+                                  padding: "8px 12px",
+                                  marginRight: 8,
+                                  background: "#21865b",
+                                }}
+                              >
+                                {approvalLoadingId === user.id
+                                  ? "Please wait..."
+                                  : "Approve"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={approvalLoadingId === user.id}
+                                onClick={() =>
+                                  reviewRegistration(user.id, "reject")
+                                }
+                                style={{
+                                  border: "1px solid #e6b8bd",
+                                  borderRadius: 8,
+                                  padding: "8px 12px",
+                                  background: "#fff",
+                                  color: "#bd3f4b",
+                                  fontWeight: 600,
+                                }}
+                              >
+                                Reject
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
               </div>
-              <div className="panel-heading">
-                <div>
-                  <h3>Team Members</h3>
-                  <p>Users registered in DevFlow</p>
-                </div>
-                <Users size={22} />
-              </div>
 
-              {filteredUsers.map((user) => (
-                <div className="activity-row" key={user.id}>
-                  <div className="avatar">{user.name?.charAt(0)}</div>
-                  <div style={{ flex: 1 }}>
-                    <strong>{user.name}</strong>
-                    <p>{user.email}</p>
+              <div className="panel">
+                <div
+                  className="search-box page-search"
+                  style={{ width: "100%", maxWidth: 380, marginBottom: 18 }}
+                >
+                  <Search size={17} />
+                  <input
+                    type="search"
+                    placeholder="Search team members..."
+                    value={searchQuery}
+                    onChange={(event) => setSearchQuery(event.target.value)}
+                    aria-label="Search team members"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      className="icon-button"
+                      onClick={() => setSearchQuery("")}
+                      aria-label="Clear search"
+                    >
+                      <X size={15} />
+                    </button>
+                  )}
+                </div>
+                <div className="panel-heading">
+                  <div>
+                    <h3>Team Members</h3>
+                    <p>Users registered in DevFlow</p>
                   </div>
-                  <span>{user.role}</span>
-                  {canManageMembers &&
-                    String(user.id) !== String(currentUser?.id) && (
-                      <button
-                        type="button"
-                        className="icon-button"
-                        title="Delete team member"
-                        aria-label={`Delete ${user.name}`}
-                        onClick={() => requestDelete("user", user.id)}
-                      >
-                        <Trash2 size={17} />
-                      </button>
-                    )}
+                  <Users size={22} />
                 </div>
-              ))}
 
-              {filteredUsers.length === 0 && (
-                <p style={{ padding: 16, color: "#73778a" }}>
-                  {searchText
-                    ? "No team members match your search."
-                    : "No team members found."}
-                </p>
-              )}
-            </div>
+                {filteredUsers.map((user) => (
+                  <div className="activity-row" key={user.id}>
+                    <div className="avatar">{user.name?.charAt(0)}</div>
+                    <div style={{ flex: 1 }}>
+                      <strong>{user.name}</strong>
+                      <p>{user.email}</p>
+                    </div>
+                    <span>{user.role}</span>
+                    {canManageMembers &&
+                      String(user.id) !== String(currentUser?.id) && (
+                        <button
+                          type="button"
+                          className="icon-button"
+                          title="Delete team member"
+                          aria-label={`Delete ${user.name}`}
+                          onClick={() => requestDelete("user", user.id)}
+                        >
+                          <Trash2 size={17} />
+                        </button>
+                      )}
+                  </div>
+                ))}
+
+                {filteredUsers.length === 0 && (
+                  <p style={{ padding: 16, color: "#73778a" }}>
+                    {searchText
+                      ? "No team members match your search."
+                      : "No team members found."}
+                  </p>
+                )}
+              </div>
+            </>
           )}
         </section>
       </main>

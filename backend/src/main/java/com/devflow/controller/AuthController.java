@@ -14,9 +14,15 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Map;
+
 @RestController
 @RequestMapping("/api/auth")
-@CrossOrigin(origins = "http://localhost:5173")
+@CrossOrigin(origins = {
+        "http://localhost:5173",
+        "http://localhost:5174",
+        "https://devflow-three-cyan.vercel.app"
+})
 public class AuthController {
 
     private final AuthService authService;
@@ -26,12 +32,19 @@ public class AuthController {
     }
 
     @PostMapping("/register")
-    public ResponseEntity<AuthResponse> register(
+    public ResponseEntity<?> register(
             @Valid @RequestBody RegisterRequest request) {
 
         AuthResponse response = authService.register(request);
 
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+        return ResponseEntity.status(HttpStatus.CREATED).body(
+                Map.of(
+                        "message",
+                        "Registration successful! Your account is waiting for Admin approval. Please try logging in after approval.",
+                        "user",
+                        response
+                )
+        );
     }
 
     @PostMapping("/login")
@@ -43,7 +56,6 @@ public class AuthController {
         return ResponseEntity.ok(response);
     }
 
-    // CHANGE PASSWORD
     @PutMapping("/change-password")
     public ResponseEntity<String> changePassword(
             @Valid @RequestBody ChangePasswordRequest request,

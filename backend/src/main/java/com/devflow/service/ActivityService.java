@@ -20,6 +20,7 @@ public class ActivityService {
     public ActivityService(
             ActivityRepository activityRepository,
             UserRepository userRepository) {
+
         this.activityRepository = activityRepository;
         this.userRepository = userRepository;
     }
@@ -33,7 +34,8 @@ public class ActivityService {
             String performedByEmail) {
 
         User performedBy = userRepository.findByEmail(performedByEmail)
-                .orElseThrow(() -> new RuntimeException("User not found"));
+                .orElseThrow(() ->
+                        new RuntimeException("User not found"));
 
         Activity activity = new Activity();
         activity.setEntityType(entityType);
@@ -45,14 +47,27 @@ public class ActivityService {
         return activityRepository.save(activity);
     }
 
-    public List<Activity> getAllActivities() {
-        return activityRepository.findAllByOrderByCreatedAtDesc();
+    // Get only activities performed by the logged-in user
+    public List<Activity> getMyActivities(String email) {
+
+        return activityRepository
+                .findByPerformedBy_EmailOrderByCreatedAtDesc(email);
     }
 
+    // Get activities related to a particular task or bug
     public List<Activity> getEntityActivities(
-            String entityType, Long entityId) {
+            String entityType,
+            Long entityId) {
+
         return activityRepository
                 .findByEntityTypeAndEntityIdOrderByCreatedAtDesc(
-                        entityType.toUpperCase(), entityId);
+                        entityType.toUpperCase(),
+                        entityId
+                );
+    }
+
+    // Retained for internal use if needed
+    public List<Activity> getAllActivities() {
+        return activityRepository.findAllByOrderByCreatedAtDesc();
     }
 }

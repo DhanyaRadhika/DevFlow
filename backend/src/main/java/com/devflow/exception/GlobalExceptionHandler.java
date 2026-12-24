@@ -14,7 +14,6 @@ import java.util.Map;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
-    // Handle unauthorized role access
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<Map<String, String>> handleAccessDenied(
             AccessDeniedException exception) {
@@ -27,23 +26,34 @@ public class GlobalExceptionHandler {
                 .body(response);
     }
 
-    // Handle other runtime exceptions
     @ExceptionHandler(RuntimeException.class)
     public ResponseEntity<Map<String, String>> handleRuntimeException(
             RuntimeException exception) {
 
-        Map<String, String> response = new HashMap<>();
-        response.put("message", exception.getMessage());
+        String message = exception.getMessage();
 
-        HttpStatus status = exception.getMessage() != null
-                && exception.getMessage().toLowerCase().contains("already")
-                ? HttpStatus.CONFLICT
-                : HttpStatus.BAD_REQUEST;
+        Map<String, String> response = new HashMap<>();
+        response.put(
+                "message",
+                message != null ? message : "Something went wrong"
+        );
+
+        HttpStatus status = HttpStatus.BAD_REQUEST;
+
+        if (message != null) {
+
+            if (message.contains("already registered")) {
+                status = HttpStatus.CONFLICT;
+            }
+
+            if (message.contains("Invalid email or password")) {
+                status = HttpStatus.UNAUTHORIZED;
+            }
+        }
 
         return ResponseEntity.status(status).body(response);
     }
 
-    // Handle validation errors
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<Map<String, String>> handleValidationException(
             MethodArgumentNotValidException exception) {

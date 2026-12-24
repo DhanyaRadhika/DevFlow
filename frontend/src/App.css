@@ -621,3 +621,38 @@ input[type="search"]::-webkit-search-cancel-button {
   appearance: none;
   display: none;
 }
+
+/* Fixed sidebar: the workspace stays in place while the main page scrolls. */
+.sidebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  height: 100vh;
+  min-height: 100vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  z-index: 1000;
+}
+
+.main-content {
+  margin-left: 255px;
+  min-height: 100vh;
+  min-width: 0;
+  transition: margin-left 0.25s ease;
+}
+
+.sidebar.collapsed + .main-content {
+  margin-left: 82px;
+}
+
+@media (max-width: 650px) {
+  .sidebar {
+    width: 75px;
+    height: 100vh;
+  }
+
+  .main-content,
+  .sidebar.collapsed + .main-content {
+    margin-left: 75px;
+  }
+}

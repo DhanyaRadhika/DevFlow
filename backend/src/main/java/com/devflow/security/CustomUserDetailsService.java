@@ -1,6 +1,8 @@
+
 package com.devflow.security;
 
 import com.devflow.entity.User;
+import com.devflow.entity.ApprovalStatus;
 import com.devflow.repository.UserRepository;
 
 import org.springframework.security.core.userdetails.UserDetails;
@@ -21,9 +23,16 @@ public class CustomUserDetailsService implements UserDetailsService {
     public UserDetails loadUserByUsername(String email)
             throws UsernameNotFoundException {
 
-        User user = userRepository.findByEmail(email)
-                .orElseThrow(() ->
-                        new UsernameNotFoundException("User not found"));
+        User user = userRepository.findByEmail(
+                email.trim().toLowerCase()
+        ).orElseThrow(() ->
+                new UsernameNotFoundException("User not found"));
+
+        if (user.getApprovalStatus() != ApprovalStatus.APPROVED) {
+            throw new UsernameNotFoundException(
+                    "Account is not approved"
+            );
+        }
 
         if (user.getPassword() == null) {
             throw new UsernameNotFoundException(

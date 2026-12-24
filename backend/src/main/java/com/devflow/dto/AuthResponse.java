@@ -1,6 +1,7 @@
 package com.devflow.dto;
 
 import com.devflow.entity.UserRole;
+import com.devflow.entity.ApprovalStatus;
 
 public class AuthResponse {
 
@@ -8,14 +9,22 @@ public class AuthResponse {
     private String name;
     private String email;
     private UserRole role;
+    private ApprovalStatus approvalStatus;
     private String token;
 
-    public AuthResponse(Long id, String name, String email,
-                        UserRole role, String token) {
+    public AuthResponse(
+            Long id,
+            String name,
+            String email,
+            UserRole role,
+            ApprovalStatus approvalStatus,
+            String token) {
+
         this.id = id;
         this.name = name;
         this.email = email;
         this.role = role;
+        this.approvalStatus = approvalStatus;
         this.token = token;
     }
 
@@ -33,6 +42,10 @@ public class AuthResponse {
 
     public UserRole getRole() {
         return role;
+    }
+
+    public ApprovalStatus getApprovalStatus() {
+        return approvalStatus;
     }
 
     public String getToken() {
